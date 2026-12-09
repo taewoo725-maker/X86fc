@@ -4,6 +4,11 @@
 ; X86FC - x86 File Commander, MSX-DOS2 / Nextor 파일 관리자 (프로그램 이름 X86FC.COM)
 ;
 ; 버전 이력 (최신이 위)
+; 0.12.64: NEXTOR2(Nextor 2.1.4 + MSXDOS2.SYS)·NEXTOR3 에서 시작하자마자 멈추던 것 수정 — Nextor 는 FAT16 에서 _RDABS 를 "Not a DOS disk" 로 막고 오류 처리기 "무시"(3) 에서 같은 호출을 끝없이 되풀이함. 드라이브마다 "_RDDRV 로 섹터 0 이 읽히나"를 시험해 되면 읽기·쓰기를 _RDDRV/_WRDRV 로 (lf_nx), 안 되면(순수 MSX-DOS2) 예전 _RDABS.  _DOSVER 확인 값은 쓰지 않음(MSXDOS2.SYS 로 부팅하면 답하지 않음).
+; 0.12.63: 0.12.61·62 에서 프로그램을 실행하면(Enter) 배치(X86FCR1.BAT)가 깨지던 것 수정 — rg_big 호출이 DE(배치를 쓸 CPBUF 자리)를 덮어쓴 것을 push/pop 으로 지킴.
+; 0.12.62: 패널 항목 한도 MAXE 190 -> 188 (시작 때 메모리 검사 BSS_END 를 0.12.57 보다 작게).
+; 0.12.61: 프로그램이 크면(28000 바이트 이상: VGMPLAY·X86MIDI 등) 하위 셸(%SHELL%) 없이 직접 실행 — 하위 셸이 TPA 를 1KB 쯤 잃어 "Insufficient TPA space" 가 나던 것을 자동으로 피함 (작은 프로그램은 그대로 하위 셸: Ctrl+C 복귀).  크기는 오버레이 3 의 rg_big 이 이름·PATH 로 찾아 읽음.
+; 0.12.58~60: Nextor 처리 시도(0.12.64 에서 정리).
 ; 0.12.50: 편집기 클립보드를 별도 매퍼 쪽에 (글 한도까지, 쪽이 없으면 CPBUF 760바이트)
 ; 0.12.57: SCREEN 0 오른쪽 테두리(열 79, draw_rb)를 없앰 (0.12.49 이전처럼 열 79 에 아무것도 안 그림; SCREEN 7·7H 는 그대로).  0.12.49: SCREEN 0 오른쪽 테두리(열 79) + 팝업이 덮은 칸만 VRAM 에 저장·복원 (확인 팝업을 취소하면 다시 그리지 않음).  LNSZ 2048 -> 1920
 ; 0.12.48: 압축 풀기 속도 — 일치 복사 ldir 로 한꺼번에, CRC 를 레지스터·바이트별 표로, 허프만 첫 8비트 직접 조회표 + 16비트 비트 완충 (LZH·ARJ·ZIP)
@@ -189,7 +194,7 @@ K_SPACE         equ     20h             ; 입력 글자 앞을 한 칸 고르기
 TYPE_TIMEOUT    equ     90              ; 입력 글자를 기다리는 시간 (1/60 초 단위)
 
 ; ---- 크기 ----
-MAXE            equ     190; (0.12.53: 191 -> 190, 코드가 늘어 복사 버퍼 최소 2KB 를 지킴) 패널 하나의 항목 수 한도
+MAXE            equ     188; (0.12.62: 190 -> 188 = 0.12.57 보다 작업 영역을 줄임, 0.12.53: 191 -> 190, 코드가 늘어 복사 버퍼 최소 2KB 를 지킴) 패널 하나의 항목 수 한도
 ENSZ            equ     24              ; 항목 하나의 크기
 PSZ             equ     84              ; 패널 상태 하나의 크기
 LISTROWS        equ     18              ; 패널의 목록 줄 수. 줄 0 = 경로, 1 = 가로선, 2~19 = 목록, 20 = 가로선, 21 = 정보(긴 이름 + 개수), 22 = 가로선(전체), 23 = 기능키 안내
@@ -618,6 +623,9 @@ txt_ppok:       db      "[Enter] OK",0
 ; ---- (0.12.37) 압축 파일 목록 (오버레이 6): Z = 압축 파일을 보여 줌, NZ = 압축 파일이 아님
 do_arc:         ld      a,6
                 ld      b,0
+                jp      ov_go
+rg_big:         ld      a,3                     ; (0.12.61) 실행할 프로그램 크기를 보고 rg_dir 를 정함 (오버레이 3 진입 3)
+                ld      b,3
                 jp      ov_go
 do_find:        ld      a,0
                 ld      b,0
@@ -2704,6 +2712,8 @@ rd_abs:         ld      (ra_s),hl
                 ld      hl,(ra_hi)
                 or      h
                 or      l
+                ld      hl,lf_nx                ; (0.12.58) Nextor 면 항상 _RDDRV (_RDABS 는 FAT16 에서 "Not a DOS disk"; Nextor 는 오류 처리기 "무시"에서 멈춤)
+                or      (hl)
                 jr      nz,ra_drv               ; 윗 16 비트가 0 이 아니면 (또는 강제) Nextor _RDDRV
                 ld      de,(ra_s)
                 ld      a,(ra_n)
@@ -2776,10 +2786,23 @@ lf_geom:        ld      (lf_path),hl
                 xor     a
                 ld      (lf_big),a
                 ld      (ra_f),a
-                ; --- 부트 섹터 (BPB) ---
+                ; --- (0.12.64) 이 드라이브가 _RDDRV(Nextor 의 32 비트 섹터 읽기)로 읽히나? 되면 lf_nx = 1: 이후 읽기·쓰기는 항상 _RDDRV/_WRDRV
+                ;     (Nextor 는 FAT16 에서 _RDABS 를 "Not a DOS disk" 로 막고, 오류 처리기 "무시" 에서 멈춤).  순수 MSX-DOS2 는 _RDDRV 가 없어 오류로 돌아와 lf_nx = 0 → _RDABS.
+                ;     버전 확인(_DOSVER)은 쓰지 않음: NEXTOR2 처럼 MSXDOS2.SYS 로 부팅하면 Nextor 확인 값에 답하지 않음.  HL:DE = 윗:아랫 (Nextor 2.1.4·3.0 에서 확인)
+                ld      a,1
+                ld      (lf_nx),a
+                ld      hl,0
+                call    rd_sec
+                jr      z,lg_nz
+                xor     a                       ; _RDDRV 안 됨 → 예전 _RDABS
+                ld      (lf_nx),a
                 ld      hl,0
                 call    rd_sec
                 ret     nz
+                jr      lg_nm
+lg_nz:          xor     a
+                ld      (lf_ord),a              ; HL:DE = 윗:아랫
+lg_nm:          ; --- 부트 섹터 (BPB): 위 읽기로 SECBUF 에 이미 있음 ---
                 ld      a,(SECBUF+0Bh)
                 or      a
                 ret     nz
@@ -2882,7 +2905,10 @@ lgb_c:          ld      a,d
                 ld      hl,0FFF0h               ; 너무 크면 FAT16 최대로
                 jp      lfs_cl
 ; Nextor _RDDRV 가 쓸 수 있는지, HL:DE 순서가 어느 쪽인지 확인: FAT 첫 섹터를 _RDABS 로 읽은 것과 _RDDRV 로 읽은 것을 비교
-lg_ord:         ld      hl,(lf_fat)
+lg_ord:         ld      a,(lf_nx)               ; (0.12.58) Nextor 문서: HL:DE = 윗:아랫 (lf_ord = 0 그대로) → _RDABS 로 비교하지 않고(Nextor 에서 멈춤) 끝
+                dec     a
+                ret     z
+                ld      hl,(lf_fat)
                 ld      b,1
                 ld      de,FATBUF
                 xor     a
@@ -3518,6 +3544,8 @@ wr_sec:         push    ix
                 ld      hl,(lf_sh)
                 ld      a,h
                 or      l
+                ld      hl,lf_nx                ; (0.12.58) Nextor 면 항상 _WRDRV
+                or      (hl)
                 jr      nz,ws_drv               ; 윗 16 비트가 0 이 아니면 Nextor _WRDRV
                 ld      de,(lf_s)
                 ld      h,1
@@ -6259,9 +6287,15 @@ rg_nt:          ; --- 2) 배치 내용을 CPBUF 에: 명령(CL_TMP 0 = 프로그
                 ld      a,(cl_tmp)
                 or      a
                 jr      nz,rg_raw
+                push    de                      ; (0.12.63) rg_big 가 DE 를 쓰므로 CPBUF 쓸 자리를 지킴 (0.12.61·62 는 이걸 빠뜨려 배치가 깨졌음)
+                call    rg_big                  ; (0.12.61) 프로그램이 크면(28000 바이트 이상) rg_dir = 1: 하위 셸 없이 직접 (메모리 1KB 더 씀)
+                pop     de
+                ld      a,(rg_dir)
+                or      a
+                jr      nz,rg_nsh
                 ld      hl,txt_shl              ; (0.12.53) 프로그램은 "%SHELL% 프로그램" 으로: 하위 COMMAND2 가 돌리므로 Ctrl+C 로 끊어도
                 call    copy_z                  ;   "Terminate batch file?" 없이 배치로 돌아와 다음 줄(X86FC 복귀)이 실행됨
-                ld      hl,PROGBUF
+rg_nsh:         ld      hl,PROGBUF
                 call    cpz_dbl
                 ld      hl,TAILBUF              ; 길이, 공백 + 인자..., CR
                 ld      b,(hl)
@@ -9135,6 +9169,8 @@ lf_big:         db      0                       ; 1 = 전체 섹터 수가 32 �
 lf_ord:         db      0                       ; _RDDRV/_WRDRV 의 HL:DE 순서 (0 = 윗:아랫)
 ra_hi:          dw      0
 ra_f:           db      0
+rg_dir:         db      0                       ; (0.12.61) 1 = 이번 프로그램은 큼 → 하위 셸 없이 직접 실행 (rg_big 가 정함)
+lf_nx:          db      0                       ; (0.12.58) 1 = 이 드라이브는 _RDDRV 로 읽힘 (섹터 읽기·쓰기는 항상 _RDDRV/_WRDRV)
 in_sah:         dw      0
 lf_n:           dw      0
 lf_n8:          db      0

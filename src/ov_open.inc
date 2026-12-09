@@ -483,3 +483,115 @@ vn_s:           pop     hl
                 ret
 txt_vwi:        db      "View (internal)",0
 txt_edi:        db      "Edit (internal)",0
+
+; ----------------------------------------------------------------------
+; (0.12.61) 프로그램을 하위 셸(%SHELL%)로 돌리면 TPA 를 1KB 쯤 잃어서, 큰 프로그램(VGMPLAY 32KB, X86MIDI 40KB 등)은
+; "Insufficient TPA space" 가 나거나 느려짐.  PROGBUF 의 프로그램을 찾아(경로가 없으면 현재 폴더 → PATH 순서, 확장자가
+; 없으면 .COM) 크기가 28000 바이트 이상이면 rg_dir = 1 (rg_go 가 하위 셸 없이 직접 실행).  못 찾으면 rg_dir = 0.
+; ----------------------------------------------------------------------
+rg_big:         xor     a
+                ld      (rg_dir),a
+                ld      (ENVBUF),a              ; PATH 가 없을 때를 위해 빈 글
+                ld      hl,PROGBUF
+                ld      b,0                     ; 비트 0 = '.' 있음, 비트 1 = 경로(: 또는 \) 있음
+rb_s:           ld      a,(hl)
+                or      a
+                jr      z,rb_se
+                inc     hl
+                cp      '.'
+                jr      nz,rb_s1
+                set     0,b
+rb_s1:          cp      ':'
+                jr      z,rb_p
+                cp      '\'
+                jr      nz,rb_s
+rb_p:           set     1,b
+                jr      rb_s
+rb_se:          ld      a,b
+                ld      (rb_fl),a
+                ld      hl,rb_pn
+                ld      de,ENVBUF
+                ld      b,250
+                ld      c,F_GENV
+                call    BDOS
+                ld      hl,rb_nul               ; 먼저 이름 그대로 (현재 폴더, 또는 적힌 경로)
+                call    rb_try
+                ret     z
+                ld      a,(rb_fl)
+                and     2
+                ret     nz                      ; 경로가 적혀 있으면 PATH 는 안 봄
+                ld      hl,ENVBUF
+rb_pl:          ld      a,(hl)
+                or      a
+                ret     z
+                call    rb_try
+                ret     z
+                ld      a,(hl)                  ; HL = 폴더 끝 (; 또는 끝)
+                or      a
+                ret     z
+                inc     hl
+                jr      rb_pl
+; HL = 폴더 글 (; 또는 0 까지) → 폴더 + \ + PROGBUF (+ .COM) 를 DOS 로 찾음. Z = 찾음 (크기로 rg_dir 정함). HL = 폴더 끝
+rb_try:         ld      de,specbuf
+                ld      c,36                    ; 폴더 글은 36 글자까지 (specbuf 80 바이트 넘침 방지)
+rb_d:           ld      a,(hl)
+                or      a
+                jr      z,rb_de
+                cp      ';'
+                jr      z,rb_de
+                dec     c
+                jr      z,rb_de
+                ld      (de),a
+                inc     hl
+                inc     de
+                jr      rb_d
+rb_de:          push    hl
+                ld      hl,specbuf
+                or      a
+                sbc     hl,de
+                jr      z,rb_nm                 ; 폴더가 비었음
+                dec     de
+                ld      a,(de)
+                inc     de
+                cp      '\'
+                jr      z,rb_nm
+                ld      a,'\'
+                ld      (de),a
+                inc     de
+rb_nm:          ld      hl,PROGBUF
+rb_c:           ld      a,(hl)
+                ld      (de),a
+                inc     hl
+                inc     de
+                or      a
+                jr      nz,rb_c
+                dec     de                      ; 끝의 0 자리
+                ld      a,(rb_fl)
+                rra
+                jr      c,rb_f                  ; 확장자가 적혀 있음
+                ld      hl,rb_com
+                ld      bc,5
+                ldir
+rb_f:           ld      de,specbuf
+                ld      b,SRCHATTR
+                ld      c,F_FFIRST
+                call    bdos_fib
+                jr      nz,rb_no
+                ld      hl,(FIB+23)             ; 파일 크기 (32 비트) 가 28000 이상이면 큼
+                ld      a,h
+                or      l
+                jr      nz,rb_bg
+                ld      hl,(FIB+21)
+                ld      de,28000
+                or      a
+                sbc     hl,de
+                jr      c,rb_ok
+rb_bg:          ld      a,1
+                ld      (rg_dir),a
+rb_ok:          xor     a                       ; Z = 찾음
+rb_no:          pop     hl
+                ret
+rb_fl:          db      0
+rb_pn:          db      "PATH",0
+rb_com:         db      ".COM",0
+rb_nul:         db      0

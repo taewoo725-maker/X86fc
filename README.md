@@ -8,6 +8,8 @@ MSX-DOS2 / Nextor 에서 쓰는 `.COM` 파일 관리자입니다. Z80 어셈블�
 - 라이선스: GPL-3.0-or-later (`LICENSE`). 한글 글꼴 Galmuri9(OFL)는 `release/Galmuri_OFL_LICENSE.txt` 참고
 - 필요한 것: MSX2 이상 + MSX-DOS2 또는 Nextor
 
+> **후속 버전**: V9968 전용으로 화면을 새로 만든 [X86FC2](https://github.com/taewoo725-maker/x86fc2) 를 공개했습니다. V9968 이 있는 MSX 라면 X86FC2 도 써 보세요. 이 X86FC 는 MSX2 이상에서 계속 쓸 수 있습니다.
+
 ![SCREEN 7 목록](docs/images/01_SCREEN7_목록.png)
 
 ## 특징
